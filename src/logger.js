@@ -1,6 +1,6 @@
 const { inspect } = require('node:util');
 
-// One channel for every module. Do not redact or truncate diagnostic details.
+// One channel for every module. Callers must exclude sign-in and account details.
 function createLogger(output) {
   return (stage, detail) => {
     try {

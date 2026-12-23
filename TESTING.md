@@ -1,5 +1,15 @@
 # Test record / 测试记录
 
+## 1.3.2 · 2026-12-23
+
+- Linux x64, Node 24.24.0. Release checks and all 178 tests passed, with no skips. Device prompts were split over stdout or stderr, including ANSI sequences and spinner-only output. The CLI was stopped before the configured timeout. Login material was absent from diagnostic captures.
+- VS Code 1.151.1 ran the extension host suite with subprocess fixtures. A test command returned synthetic Kiro plan data. The suite covered a 120-second device flow interrupted in under five seconds, repeat polling via `whoami`, a return to CLI precedence, and stale usage with a login hint when no provider was available.
+- In an isolated signed-out VS Code profile, Kiro CLI 3.14.0 reported no session and the official Kiro for VS Code 1.7.76 registered the usage command. Kiro IDE 1.7.76 also registered the command with its built-in agent. Both native queries rejected with `MISSING_TOKEN` while signed out. The extension reported `Sign-in required` with `kiro-cli login` guidance.
+- Installed the VSIX on both Linux editors and compared runtime files to source. Kiro IDE used a signed-out CLI fixture. VS Code covered the missing CLI and light/dark calendar cases. The disposable editor copies ran under Xvfb with the single-instance listener disabled because the test container disallows Unix sockets.
+- Successful IDE credit responses were simulated. No signed-in AWS account, actual Remote SSH connection, Windows or macOS host was exercised for this version.
+
+## Earlier release · 0.1.2
+
 Verified / 验证日期：2026-11-08（Asia/Shanghai，UTC+8）。
 
 ## Result / 结果

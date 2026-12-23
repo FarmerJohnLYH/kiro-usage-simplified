@@ -1,10 +1,12 @@
 const { createLogger } = require('./logger');
-const { fetchUsage, classifyError, normalizeSettings, formatUsage, severity } = require('./usage');
+const { fetchUsage, checkLogin, classifyError, normalizeSettings, formatUsage, severity } = require('./usage');
+const { fetchIdeUsage } = require('./ide');
 
 const INSTALL_URL = 'https://kiro.dev/docs/getting-started/installation/';
 
 function createController(vscode, dependencies = {}) {
   const fetch = dependencies.fetchUsage || fetchUsage;
+  const probe = dependencies.checkLogin || checkLogin;
   const schedule = dependencies.setTimeout || setTimeout;
   const unschedule = dependencies.clearTimeout || clearTimeout;
   const now = dependencies.now || (() => new Date());
@@ -23,6 +25,8 @@ function createController(vscode, dependencies = {}) {
   let lastSuccess;
   let lastError;
   let lastLoggedCode;
+  let loginWarning;
+  let checkSession = true;
   let settings;
   let clickTimer;
 
@@ -48,7 +52,8 @@ function createController(vscode, dependencies = {}) {
   function renderSuccess(usage) {
     const level = severity(usage.percent);
     const dot = { low: '🟢', medium: '🟡', high: '🔴', unknown: '⚪' }[level];
-    show(`${dot} ${formatUsage(usage)}`, `Kiro credit usage\nUpdated: ${lastSuccess.at.toLocaleString()}\nClick to refresh; double-click for daily calendar`, level === 'high' ? 'statusBarItem.errorBackground' : undefined);
+    const source = usage.source === 'ide' ? 'IDE' : 'CLI';
+    show(`${dot} ${formatUsage(usage)}`, `Kiro credit usage (${source})\nUpdated: ${lastSuccess.at.toLocaleString()}\nClick to refresh; double-click for daily calendar`, level === 'high' ? 'statusBarItem.errorBackground' : undefined);
   }
 
   function renderError(error) {
@@ -72,7 +77,7 @@ function createController(vscode, dependencies = {}) {
   }
 
   function showManualProgress(request) {
-    if (request.previousText !== undefined) return;
+    if (request.rendered || request.previousText !== undefined) return;
     // Replace the existing icon only; keep the usage, hover and accessible label stable.
     const text = item.text.replace(/^(?:🟢|🟡|🔴|⚪|\$\(warning\))(?= )/u, '$(loading~spin)');
     if (text !== item.text) {
@@ -81,11 +86,45 @@ function createController(vscode, dependencies = {}) {
     }
   }
 
+  async function loadUsage(config, signal, requestLog) {
+    try {
+      // Avoid initiating a device login on every poll. Once authenticated,
+      // keep the usual single CLI call until the session expires.
+      if (checkSession && !process.env.KIRO_API_KEY) {
+        requestLog('usage.cli.checkLogin', { executable: config.cliPath, args: ['whoami'] });
+        await probe(config, signal);
+      }
+      const usage = await fetch(config, signal, undefined, requestLog);
+      if (!signal.aborted) checkSession = false;
+      return usage;
+    } catch (error) {
+      const failure = classifyError(error);
+      if (signal.aborted || failure.code !== 'auth') throw failure;
+      checkSession = true;
+      requestLog('usage.cli.signedOut');
+      const usage = await fetchIdeUsage(vscode, signal, requestLog);
+      if (!usage) throw failure;
+      return usage;
+    }
+  }
+
+  async function promptLogin() {
+    const zh = vscode.env.language?.startsWith('zh');
+    const message = zh
+      ? 'Kiro Usage 无法从 IDE 获取用量。请在当前环境的终端运行 kiro-cli login，登录后点击刷新。'
+      : 'Kiro Usage could not read IDE usage. Run kiro-cli login in the current environment’s terminal, then click to refresh.';
+    const open = zh ? '打开终端' : 'Open Terminal';
+    const action = await vscode.window.showWarningMessage(message, open);
+    if (!disposed && lastError?.code === 'auth' && action === open) {
+      await vscode.commands.executeCommand('workbench.action.terminal.new');
+    }
+  }
+
   function refresh(manual = false) {
     log('controller.refresh.enter', { manual, disposed, pending: Boolean(pending) });
     if (disposed) return Promise.resolve();
     if (pending) {
-      if (manual) showManualProgress(pending);
+      if (manual) { pending.manual = true; showManualProgress(pending); }
       return pending.promise;
     }
     clearTimer();
@@ -94,27 +133,33 @@ function createController(vscode, dependencies = {}) {
       show('$(lock) Kiro: Workspace untrusted', 'Trust this workspace before running Kiro CLI.');
       return Promise.resolve();
     }
-    const request = { abort: new AbortController(), id: ++requestSequence };
+    const request = { abort: new AbortController(), id: ++requestSequence, manual };
     const requestLog = (stage, detail) => log(`request:${request.id} ${stage}`, detail);
     requestLog('controller.refresh.begin', settings);
     const requestSettings = settings;
     pending = request;
     if (!lastSuccess && !lastError) show('⚪ Kiro', 'Kiro credit usage\nClick to refresh');
     if (manual) showManualProgress(request);
-    request.promise = Promise.resolve().then(() => fetch(requestSettings, request.abort.signal, undefined, requestLog)).then(async usage => {
+    request.promise = Promise.resolve().then(() => loadUsage(requestSettings, request.abort.signal, requestLog)).then(async usage => {
       if (disposed || pending !== request) return;
       lastSuccess = { usage, at: now() };
       lastError = undefined;
       if (lastLoggedCode) log('controller.refresh.recovered');
       lastLoggedCode = undefined;
+      request.rendered = true;
       renderSuccess(usage);
       requestLog('controller.refresh.rendered', usage);
       await dependencies.onUsage?.(usage, lastSuccess.at);
     }).catch(error => {
-      requestLog('controller.refresh.error', error);
       if (disposed || pending !== request) return;
       lastError = classifyError(error);
+      requestLog('controller.refresh.error', lastError);
+      const warn = lastError.code === 'auth' && (request.manual || lastLoggedCode !== 'auth');
       renderError(lastError);
+      if (warn && !loginWarning) {
+        loginWarning = promptLogin().catch(() => log('controller.loginPrompt.failed'))
+          .finally(() => { loginWarning = undefined; });
+      }
     }).finally(() => {
       requestLog('controller.refresh.complete');
       if (pending === request) {
@@ -127,7 +172,7 @@ function createController(vscode, dependencies = {}) {
 
   async function runManualRefresh() {
     await refresh(true);
-    if (disposed || !lastError) return;
+    if (disposed || !lastError || lastError.code === 'auth') return;
     const action = await vscode.window.showWarningMessage(`Kiro Usage: ${lastError.label}. ${lastError.message}`, 'Open Settings', 'Installation Guide');
     if (disposed) return;
     if (action === 'Open Settings') await vscode.commands.executeCommand('workbench.action.openSettings', 'kiro-usage');
@@ -144,7 +189,11 @@ function createController(vscode, dependencies = {}) {
     const previous = settings;
     settings = readSettings();
     log('controller.restart.settings', settings);
-    if (previous && previous.cliPath !== settings.cliPath) lastSuccess = undefined;
+    if (previous && previous.cliPath !== settings.cliPath) {
+      lastSuccess = undefined;
+      lastLoggedCode = undefined;
+      checkSession = true;
+    }
     lastError = undefined;
     if (pending) {
       const old = pending;

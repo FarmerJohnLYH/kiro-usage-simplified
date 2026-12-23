@@ -10,7 +10,12 @@ function accumulate(state, usage, date = new Date(), zone = Intl.DateTimeFormat(
   if (previous && at <= previous.at) return next;
   const day = next.days[key] ||= { used: 0, quota: usage.total, partial: true, first: at, last: at };
   day.quota = usage.total; day.last = at;
-  if (previous) {
+  // Older records came from the CLI. Switching providers can mean a
+  // different account even when both subscriptions have the same quota.
+  const source = usage.source || 'cli';
+  if (previous && (previous.source || 'cli') !== source) {
+    next.gaps.push({ from: previous.at, to: at, credits: null, reason: 'source' });
+  } else if (previous) {
     const delta = round(usage.used - previous.used);
     if (previous.zone === zone && delta >= 0 && previous.total === usage.total) {
       // Cross-midnight consumption belongs to the calendar day before this reading.
@@ -25,7 +30,7 @@ function accumulate(state, usage, date = new Date(), zone = Intl.DateTimeFormat(
       if (next.days[previous.day]) next.days[previous.day].partial = true;
     }
   }
-  next.last = { at, day: key, zone, used: usage.used, total: usage.total };
+  next.last = { at, day: key, zone, source, used: usage.used, total: usage.total };
   next.gaps = next.gaps.slice(-400);
   return next;
 }

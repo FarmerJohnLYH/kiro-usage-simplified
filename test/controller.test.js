@@ -26,7 +26,10 @@ function harness(t, fetch = async () => usage, values = {}) {
     },
     commands: {
       registerCommand: (id, fn) => { commands.set(id, fn); return disposable(() => commands.delete(id)); },
-      executeCommand: async (...args) => executions.push(args),
+      executeCommand: async (...args) => {
+        executions.push(args);
+        if (args[0] === 'kiro.usageLimits.getUsageLimits') return values.ide?.();
+      },
     },
     workspace: {
       isTrusted: values.isTrusted !== false,
@@ -34,12 +37,14 @@ function harness(t, fetch = async () => usage, values = {}) {
       onDidChangeConfiguration: listener => { configListener = listener; return disposable(() => { configListener = undefined; }); },
       onDidGrantWorkspaceTrust: listener => { trustListener = listener; return disposable(() => { trustListener = undefined; }); },
     },
-    env: { openExternal: async uri => external.push(uri) }, Uri: { parse: url => url },
+    env: { language: values.language, openExternal: async uri => external.push(uri) }, Uri: { parse: url => url },
   };
   const calls = [];
   const opened = [];
   const controller = createController(vscode, {
     openCalendar: () => opened.push(true),
+    checkLogin: values.probe || (async () => {}),
+    onUsage: values.onUsage,
     fetchUsage: (...args) => { calls.push(args); return fetch(...args); },
     now: () => new Date('2026-11-08T04:00:00Z'),
     setTimeout: (fn, ms) => { timers.set(++nextTimer, { fn, ms }); return nextTimer; },
@@ -208,7 +213,7 @@ test('missing CLI is silent in background, retries and recovers', async t => {
   assert.equal(h.item.text, '🟢 25/100 · 25%');
   assert.equal(h.controller.getStatus().errorCode, undefined); assert.ok(h.logs.some(line => line.includes('controller.refresh.recovered')));
 });
-for (const code of ['auth', 'timeout', 'format', 'incompatible', 'output', 'permission', 'failed', 'config']) {
+for (const code of ['timeout', 'format', 'incompatible', 'output', 'permission', 'failed', 'config']) {
   test(`background failure: ${code}`, async t => {
     const h = harness(t, async () => { throw new UsageError(code); });
     h.controller.start(); await tick();
@@ -235,15 +240,15 @@ test('high usage background clears after recovery to low usage or zero quota', a
   next = { used: 0, total: 0, percent: null }; await h.controller.refresh(); assert.equal(h.item.text, '⚪ 0/0 · n/a');
   next = { used: 60, total: 100, percent: 60 }; await h.controller.refresh(); assert.match(h.item.text, /🟡/);
 });
-test('manual errors offer settings and installation help with full logs and concise notifications', async t => {
-  const h = harness(t, async () => { throw { stdout: 'private-token=DO-NOT-LOG', stderr: 'Not logged in' }; }, { action: 'Open Settings' });
+test('manual non-login errors offer settings and installation help with concise notifications', async t => {
+  const h = harness(t, async () => { throw { stdout: 'private-token=DO-NOT-LOG', stderr: 'Network failure' }; }, { action: 'Open Settings' });
   h.controller.start(); await tick(); await h.commands.get('kiro-usage.refresh')();
   assert.equal(h.warnings.length, 1); assert.deepEqual(h.executions[0], ['workbench.action.openSettings', 'kiro-usage']);
   h.values.action = 'Installation Guide'; await h.commands.get('kiro-usage.refresh')();
   assert.equal(h.external[0], 'https://kiro.dev/docs/getting-started/installation/');
   h.values.action = undefined; await h.commands.get('kiro-usage.refresh')();
   assert.doesNotMatch(JSON.stringify([h.warnings, h.item]), /DO-NOT-LOG/);
-  assert.match(h.logs.join('\n'), /DO-NOT-LOG/);
+  assert.doesNotMatch(h.logs.join('\n'), /DO-NOT-LOG/);
   await h.commands.get('kiro-usage.openSettings')(); assert.equal(h.executions.length, 2);
 });
 test('configuration change aborts old request and discards its late result', async t => {
@@ -318,4 +323,89 @@ test('double status click opens calendar without changing status or refreshing',
 test('single status click refreshes after double-click window',async t=>{
   const h=harness(t);h.controller.start();await tick();h.commands.get('kiro-usage.statusClick')();
   const [id,timer]=[...h.timers].find(([,timer])=>timer.ms===450);h.timers.delete(id);timer.fn();await tick();assert.equal(h.calls.length,2);
+});
+
+const signedOut = async () => { throw { stdout: 'Code: TEST-CODE', stderr: 'Not logged in' }; };
+const ideUsage = () => ({ data: {
+  userInfo: { email: 'private@example.org' },
+  usageBreakdowns: [{ type: 'CREDIT', currentUsage: 85, usageLimit: 100 }],
+} });
+
+test('signed-out CLI uses IDE silently, records usage, and reverts to the CLI when available', async t => {
+  let loggedIn = false, probes = 0;
+  const recorded = [];
+  const h = harness(t, undefined, {
+    probe: async () => { probes++; if (!loggedIn) await signedOut(); },
+    ide: ideUsage,
+    onUsage: entry => recorded.push(entry),
+  });
+  h.controller.start(); await tick();
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.item.text, '🟡 85/100 · 85%');
+  assert.match(h.item.tooltip, /IDE/);
+  assert.equal(h.warnings.length, 0);
+  assert.equal(recorded[0].source, 'ide');
+  assert.doesNotMatch(h.logs.join(' '), /TEST-CODE|private@example.org/);
+  loggedIn = true;
+  h.fire(); await tick();
+  assert.equal(h.item.text, '🟢 25/100 · 25%');
+  assert.match(h.item.tooltip, /CLI/);
+  h.fire(); await tick();
+  assert.equal(probes, 2);
+  assert.equal(h.calls.length, 2);
+  assert.equal(h.executions.length, 1);
+});
+
+test('expired CLI and unavailable IDE prompt once until recovered, including an actionable terminal', async t => {
+  let available = false;
+  const h = harness(t, signedOut, {
+    language: 'zh-cn', action: '打开终端',
+    ide: () => { if (available) return ideUsage(); throw new Error('private@example.org'); },
+  });
+  h.controller.start(); await tick();
+  assert.equal(h.controller.getStatus().errorCode, 'auth');
+  assert.match(h.item.tooltip, /kiro-cli login/);
+  assert.equal(h.warnings.length, 1);
+  assert.match(h.warnings[0][0], /kiro-cli login/);
+  assert.deepEqual(h.executions.at(-1), ['workbench.action.terminal.new']);
+  h.fire(); await tick();
+  assert.equal(h.warnings.length, 1);
+  assert.doesNotMatch(h.logs.join(' '), /TEST-CODE|private@example.org/);
+  available = true;
+  h.fire(); await tick();
+  assert.equal(h.controller.getStatus().errorCode, undefined);
+  available = false;
+  h.fire(); await tick();
+  assert.match(h.item.text, /stale/);
+  assert.equal(h.warnings.length, 2);
+});
+
+test('CLI errors unrelated to sign-in never switch accounts', async t => {
+  for (const code of ['missing', 'timeout', 'format', 'incompatible', 'output', 'permission', 'failed', 'config']) {
+    const h = harness(t, async () => { throw new UsageError(code); }, { ide: ideUsage });
+    h.controller.start(); await tick();
+    assert.equal(h.controller.getStatus().errorCode, code);
+    assert.deepEqual(h.executions, []);
+  }
+});
+
+test('changing CLI path during IDE lookup drops its late result and notification', async t => {
+  const old = deferred();
+  const h = harness(t, settings => settings.cliPath === 'kiro-cli' ? signedOut() : usage, { ide: () => old.promise });
+  h.controller.start(); await tick();
+  assert.equal(h.executions.length, 1);
+  h.change({ cliPath: '/other/kiro-cli' }); await tick();
+  old.resolve(ideUsage()); await tick();
+  assert.equal(h.item.text, '🟢 25/100 · 25%');
+  assert.deepEqual(h.warnings, []);
+});
+
+test('clicking during history persistence cannot leave a stuck spinner', async t => {
+  const saving = deferred();
+  const h = harness(t, undefined, { onUsage: () => saving.promise });
+  h.controller.start(); await tick();
+  assert.ok(h.controller.getStatus().refreshing);
+  const action = h.commands.get('kiro-usage.refresh')();
+  saving.resolve(); await action;
+  assert.equal(h.item.text, '🟢 25/100 · 25%');
 });

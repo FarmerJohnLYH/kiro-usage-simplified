@@ -29,7 +29,7 @@ async function run() {
 
   const configuration = vscode.workspace.getConfiguration('kiro-usage');
   await configuration.update('cliPath', process.env.KIRO_USAGE_TEST_CLI, vscode.ConfigurationTarget.Global);
-  await waitFor(() => status().text === '🟢 25/100 · 25%', 'recovery after setting executable path');
+  await waitFor(() => !status().refreshing && status().text === '🟢 25/100 · 25%', 'recovery after setting executable path');
   console.log('PASS: configuration change recovers using executable path with spaces');
   const mode = value => fs.writeFileSync(path.join(process.env.KIRO_USAGE_TEST_FIXTURE, 'mode.txt'), value);
   mode('slow');
@@ -52,14 +52,43 @@ async function run() {
   assert.equal(status().text, '🔴 95/100 · 95%');
   console.log('PASS: contributed refresh command and high usage');
 
+  // Exercise the actual editor command bus with a synthetic Kiro response.
+  let ideCalls = 0;
+  const provider = vscode.commands.registerCommand('kiro.usageLimits.getUsageLimits', (email, options) => {
+    assert.equal(email, false);
+    assert.deepEqual(options, { silent: true });
+    ideCalls++;
+    return { data: { usageBreakdowns: [{ type: 'CREDIT', currentUsage: 31.5, usageLimit: 100 }] }, error: null };
+  });
+  try {
+    mode('device');
+    await configuration.update('timeoutSeconds', 120, vscode.ConfigurationTarget.Global);
+    await waitFor(() => !status().refreshing && status().text === '🟢 31.5/100 · 31.5%', 'device login fallback', 5000);
+    assert.match(status().tooltip, /IDE/);
+    assert.equal(ideCalls, 1);
+    console.log('PASS: device flow stops early and uses IDE command before the 120s timeout');
+    mode('signed-out'); // The fixture would return CLI usage if chat were started.
+    await vscode.commands.executeCommand('kiro-usage.refresh');
+    assert.equal(ideCalls, 2);
+    assert.match(status().tooltip, /IDE/);
+    mode('success');
+    await vscode.commands.executeCommand('kiro-usage.refresh');
+    assert.equal(ideCalls, 2);
+    assert.match(status().tooltip, /CLI/);
+    console.log('PASS: whoami preflight and CLI precedence after sign-in');
+  } finally {
+    provider.dispose();
+  }
+
   mode('auth');
   await configuration.update('refreshIntervalSeconds', 5, vscode.ConfigurationTarget.Global);
   await waitFor(() => status().errorCode === 'auth', 'authentication state');
   assert.match(status().text, /stale/);
   assert.match(status().tooltip, /Sign-in required/);
+  assert.match(status().tooltip, /kiro-cli login/);
   console.log('PASS: unauthenticated CLI and stale value');
   mode('success');
-  await waitFor(() => status().text === '🟢 25/100 · 25%', 'automatic polling recovery');
+  await waitFor(() => !status().refreshing && status().text === '🟢 25/100 · 25%', 'automatic polling recovery');
   console.log('PASS: scheduled retry recovers');
 
   mode('malformed');

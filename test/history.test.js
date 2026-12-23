@@ -13,3 +13,14 @@ test('month boundary consumption is credited to last day of previous month',()=>
 test('reset, plan changes and time zone changes start a new baseline',()=>{let s=accumulate(null,usage(100),date(1));s=accumulate(s,usage(1),date(1,13));s=accumulate(s,usage(5,500),date(1,14));s=accumulate(s,usage(6,500),date(1,15),'Europe/London');assert.equal(s.days[dayKey(date(1))].used,0);assert.equal(s.gaps.length,3);assert.equal(s.gaps[0].reason,'reset');assert.equal(s.gaps[2].reason,'timezone');});
 test('persistent history serializes multiple writers and survives reopening',async()=>{const dir=await fs.mkdtemp(path.join(os.tmpdir(),'kiro-history-'));try{const a=createHistory(dir),b=createHistory(dir);await a.record(usage(10),date(1));await Promise.all([a.record(usage(12),date(1,13)),b.record(usage(12),date(1,13))]);const s=await createHistory(dir).read();assert.equal(s.days[dayKey(date(1))].used,2);}finally{await fs.rm(dir,{recursive:true,force:true});}});
 test('corrupt history fails without erasing user data',async()=>{const dir=await fs.mkdtemp(path.join(os.tmpdir(),'kiro-history-'));try{const file=path.join(dir,'daily-usage-v1.json');await fs.writeFile(file,'broken');await assert.rejects(createHistory(dir).record(usage(10),date(1)));assert.equal(await fs.readFile(file,'utf8'),'broken');}finally{await fs.rm(dir,{recursive:true,force:true});}});
+
+test('switching CLI and IDE with identical quotas establishes independent baselines', () => {
+  let state = accumulate(null, usage(10), date(1));
+  delete state.last.source; // pre-upgrade history
+  state = accumulate(state, usage(12), date(1, 13));
+  state = accumulate(state, { ...usage(80), source: 'ide' }, date(1, 14));
+  state = accumulate(state, { ...usage(83), source: 'ide' }, date(1, 15));
+  state = accumulate(state, usage(120), date(1, 16));
+  assert.equal(state.days[dayKey(date(1))].used, 5);
+  assert.deepEqual(state.gaps.map(g => [g.reason, g.credits]), [['source', null], ['source', null]]);
+});

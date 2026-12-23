@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const os = require('node:os');
 const { execFile } = require('node:child_process');
-const { promisify } = require('node:util');
+const { inspect, promisify } = require('node:util');
 const { parseUsage, UsageError, classifyError, normalizeSettings, executablePath, fetchUsage, severity, formatUsage, CLI_ARGS, MAX_BUFFER } = require('../src/usage');
 const execute = promisify(execFile);
 const settings = normalizeSettings();
@@ -73,6 +73,9 @@ for (const [error, code] of [
   [{ killed: true }, 'timeout'], [{ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }, 'output'],
   [{ name: 'AbortError' }, 'cancelled'], [{ code: 'ABORT_ERR' }, 'cancelled'],
   [{ stderr: 'Token has expired' }, 'auth'], [{ stdout: 'Please sign in' }, 'auth'],
+  [{ killed: true, stdout: '▰▱▱▱▱▱▱ Logging in...' }, 'auth'],
+  [{ stdout: ' Code: TEST-CODE' }, 'auth'],
+  [{ code: 'ABORT_ERR', stderr: 'Logging in...' }, 'cancelled'],
   [{ stderr: 'KIRO_API_KEY is required' }, 'auth'], [{ stderr: 'unknown option --v2' }, 'incompatible'],
   [null, 'failed'], [new Error('private-token=DO-NOT-LOG'), 'failed'],
 ]) test(`classify ${code}: ${JSON.stringify(error)}`, () => {
@@ -130,7 +133,35 @@ test('real child: already aborted', async () => {
   await assert.rejects(fetchUsage(settings, abort.signal, fixture('sleep')), { code: 'cancelled' });
 });
 
-for (const mode of ['success', 'auth', 'malformed', 'sleep']) {
+for (const mode of ['device-browser', 'device-url', 'device-spinner']) {
+  test(`real child: stops split ${mode} prompt early without logging login material`, async () => {
+    const events = [];
+    const log = (stage, detail) => events.push({ stage, detail });
+    const start = Date.now();
+    await assert.rejects(fetchUsage({ ...settings, timeoutSeconds: 5 }, undefined, fixture(mode), log), {
+      code: 'auth', message: /kiro-cli login/,
+    });
+    assert.ok(Date.now() - start < 4000);
+    assert.ok(events.some(e => e.stage === 'usage.execute.close'));
+    assert.doesNotMatch(inspect(events, { depth: null }), /TEST-CODE|awsapps|Confirm the follow|Logging in/i);
+  });
+}
+
+test('device login prompt and URL are hidden even with a non-streaming runner', async () => {
+  const response = { stdout: 'Confirm the following code in the browser\nCode: TEST-CODE', stderr: '?user_code=TEST-CODE' };
+  for (const run of [async () => response, async () => { throw Object.assign(new Error(response.stderr), response); }]) {
+    const events = [];
+    await assert.rejects(fetchUsage(settings, undefined, run, (...args) => events.push(args)), { code: 'auth' });
+    assert.doesNotMatch(inspect(events, { depth: null }), /TEST-CODE|user_code/);
+  }
+});
+
+test('valid usage with incidental login guidance keeps CLI precedence', async () => {
+  const run = async () => ({ stdout: line('25.5', '100'), stderr: 'Switch accounts with kiro-cli login.' });
+  assert.deepEqual(await fetchUsage(settings, undefined, run), expected);
+});
+
+for (const mode of ['success', 'auth', 'auth-zero', 'malformed', 'sleep']) {
   test(`diagnostics preserve command, response and failure stage: ${mode}`, async () => {
     const events = [];
     const log = (stage, detail) => events.push({ stage, detail });
@@ -138,7 +169,10 @@ for (const mode of ['success', 'auth', 'malformed', 'sleep']) {
     assert.ok(events.some(e => e.stage === 'usage.execute.command' && e.detail.args.join(' ') === CLI_ARGS.join(' ')));
     const output = events.filter(e => /stdout|stderr/.test(e.stage)).map(e => e.detail).join('');
     if (mode === 'success') { assert.match(output, /Credits/); assert.ok(events.some(e => e.stage === 'usage.parseUsage.complete')); }
-    if (mode === 'auth') { assert.match(output, /private-token=DO-NOT-LOG/); assert.ok(events.some(e => e.stage === 'usage.execute.error' && e.detail.stack)); }
+    if (mode.startsWith('auth')) {
+      assert.doesNotMatch(inspect(events, { depth: null }), /private-token=DO-NOT-LOG/);
+      assert.ok(events.some(e => e.stage.endsWith('.error') && e.detail.code === 'auth' && e.detail.stack));
+    }
     if (mode === 'malformed') { assert.match(output, /something else/); assert.ok(events.some(e => e.stage === 'usage.parseUsage.error')); }
     if (mode === 'sleep') assert.ok(events.some(e => e.stage === 'usage.execute.error' && e.detail.killed));
   });
