@@ -1,0 +1,6 @@
+{
+  "accountSource.description": "选择优先显示哪个 Kiro 账号的用量。",
+  "accountSource.ide": "当前 IDE",
+  "accountSource.ideHelp": "优先使用 Kiro IDE 或 Kiro for VS Code 的账号，无法获取用量时尝试 Kiro CLI。",
+  "accountSource.cliHelp": "优先使用 Kiro CLI 的账号，CLI 未登录时尝试当前 IDE。"
+}

@@ -43,12 +43,17 @@ for (const [percent, level] of [[null, 'unknown'], [0, 'low'], [59.99, 'low'], [
 }
 test('format zero quota does not claim zero percent', () => assert.equal(formatUsage({ used: 0, total: 0, percent: null }), '0/0 · n/a'));
 test('normalization defaults and valid settings', () => {
-  assert.deepEqual(settings, { cliPath: 'kiro-cli', refreshIntervalSeconds: 60, timeoutSeconds: 30 });
-  assert.deepEqual(normalizeSettings({ cliPath: ' /opt/kiro-cli ', refreshIntervalSeconds: 300, timeoutSeconds: 60 }), { cliPath: '/opt/kiro-cli', refreshIntervalSeconds: 300, timeoutSeconds: 60 });
+  assert.deepEqual(settings, { accountSource: 'ide', cliPath: 'kiro-cli', refreshIntervalSeconds: 60, timeoutSeconds: 30 });
+  assert.deepEqual(normalizeSettings({ accountSource: 'cli', cliPath: ' /opt/kiro-cli ', refreshIntervalSeconds: 300, timeoutSeconds: 60 }), { accountSource: 'cli', cliPath: '/opt/kiro-cli', refreshIntervalSeconds: 300, timeoutSeconds: 60 });
 });
 for (const [input, expectedInterval] of [[0, 0], [1, 5], [4, 5], [5.8, 5], [86401, 86400], [-1, 60], ['10', 60], [NaN, 60], [Infinity, 60], [null, 60]]) {
   test(`interval normalization ${String(input)}`, () => assert.equal(normalizeSettings({ refreshIntervalSeconds: input }).refreshIntervalSeconds, expectedInterval));
 }
+test('invalid account source uses the IDE default', () => {
+  for (const accountSource of [null, false, 0, '', 'unknown', 'IDE', {}, ['cli']]) {
+    assert.equal(normalizeSettings({ accountSource }).accountSource, 'ide');
+  }
+});
 test('timeout and empty path normalization', () => {
   assert.equal(normalizeSettings({ timeoutSeconds: -1 }).timeoutSeconds, 5);
   assert.equal(normalizeSettings({ timeoutSeconds: 121 }).timeoutSeconds, 120);

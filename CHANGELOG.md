@@ -1,3 +1,9 @@
+## 1.4.0
+
+- 默认显示当前 IDE 的 Kiro 账号用量。IDE 能返回用量时，扩展不会启动 Kiro CLI。
+- 在用户设置中搜索 `kiro-usage.accountSource` 即可切换为 Kiro CLI 优先。切换立即生效，悬停可查看实际来源。
+- IDE 无法获取用量时会尝试 CLI。选择 CLI 优先时，保留原来的未登录回退行为。
+
 ## 1.3.2
 
 - 修复 CLI 未登录时等待设备授权直到超时的问题。优先使用 CLI，未登录时尝试读取 Kiro IDE 或 Kiro for VS Code 当前账号的套餐用量。

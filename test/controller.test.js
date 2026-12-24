@@ -241,7 +241,7 @@ test('high usage background clears after recovery to low usage or zero quota', a
   next = { used: 60, total: 100, percent: 60 }; await h.controller.refresh(); assert.match(h.item.text, /🟡/);
 });
 test('manual non-login errors offer settings and installation help with concise notifications', async t => {
-  const h = harness(t, async () => { throw { stdout: 'private-token=DO-NOT-LOG', stderr: 'Network failure' }; }, { action: 'Open Settings' });
+  const h = harness(t, async () => { throw { stdout: 'private-token=DO-NOT-LOG', stderr: 'Network failure' }; }, { accountSource: 'cli', action: 'Open Settings' });
   h.controller.start(); await tick(); await h.commands.get('kiro-usage.refresh')();
   assert.equal(h.warnings.length, 1); assert.deepEqual(h.executions[0], ['workbench.action.openSettings', 'kiro-usage']);
   h.values.action = 'Installation Guide'; await h.commands.get('kiro-usage.refresh')();
@@ -335,6 +335,7 @@ test('signed-out CLI uses IDE silently, records usage, and reverts to the CLI wh
   let loggedIn = false, probes = 0;
   const recorded = [];
   const h = harness(t, undefined, {
+    accountSource: 'cli',
     probe: async () => { probes++; if (!loggedIn) await signedOut(); },
     ide: ideUsage,
     onUsage: entry => recorded.push(entry),
@@ -382,7 +383,7 @@ test('expired CLI and unavailable IDE prompt once until recovered, including an 
 
 test('CLI errors unrelated to sign-in never switch accounts', async t => {
   for (const code of ['missing', 'timeout', 'format', 'incompatible', 'output', 'permission', 'failed', 'config']) {
-    const h = harness(t, async () => { throw new UsageError(code); }, { ide: ideUsage });
+    const h = harness(t, async () => { throw new UsageError(code); }, { accountSource: 'cli', ide: ideUsage });
     h.controller.start(); await tick();
     assert.equal(h.controller.getStatus().errorCode, code);
     assert.deepEqual(h.executions, []);
@@ -391,7 +392,7 @@ test('CLI errors unrelated to sign-in never switch accounts', async t => {
 
 test('changing CLI path during IDE lookup drops its late result and notification', async t => {
   const old = deferred();
-  const h = harness(t, settings => settings.cliPath === 'kiro-cli' ? signedOut() : usage, { ide: () => old.promise });
+  const h = harness(t, settings => settings.cliPath === 'kiro-cli' ? signedOut() : usage, { accountSource: 'cli', ide: () => old.promise });
   h.controller.start(); await tick();
   assert.equal(h.executions.length, 1);
   h.change({ cliPath: '/other/kiro-cli' }); await tick();
@@ -408,4 +409,102 @@ test('clicking during history persistence cannot leave a stuck spinner', async t
   const action = h.commands.get('kiro-usage.refresh')();
   saving.resolve(); await action;
   assert.equal(h.item.text, '🟢 25/100 · 25%');
+});
+
+test('default IDE account needs no CLI, even when the configured executable is invalid', async t => {
+  let probes = 0;
+  const h = harness(t, undefined, {
+    cliPath: './invalid', ide: ideUsage, probe: async () => { probes++; },
+  });
+  h.controller.start(); await tick();
+  await h.commands.get('kiro-usage.refresh')();
+  h.fire(); await tick();
+  assert.equal(h.item.text, '🟡 85/100 · 85%');
+  assert.match(h.item.tooltip, /IDE/);
+  assert.equal(h.executions.length, 3);
+  assert.equal(probes, 0);
+  assert.equal(h.calls.length, 0);
+  assert.deepEqual(h.warnings, []);
+  assert.doesNotMatch(h.logs.join(' '), /private@example.org/);
+});
+
+test('IDE preference retries the IDE after a CLI fallback, never double-queries either source', async t => {
+  let available = false;
+  const order = [];
+  const h = harness(t, () => { order.push('cli'); return usage; }, {
+    ide: () => { order.push('ide'); return available ? ideUsage() : { data: null }; },
+  });
+  h.controller.start(); await tick();
+  assert.deepEqual(order, ['ide', 'cli']);
+  assert.match(h.item.tooltip, /CLI/);
+  available = true;
+  h.fire(); await tick();
+  assert.deepEqual(order, ['ide', 'cli', 'ide']);
+  assert.match(h.item.tooltip, /IDE/);
+  assert.deepEqual(h.warnings, []);
+});
+
+test('switching between signed-in accounts and resetting the setting refreshes immediately', async t => {
+  const recorded = [];
+  const h = harness(t, undefined, {
+    ide: ideUsage, refreshIntervalSeconds: 0, onUsage: entry => recorded.push(entry.used),
+  });
+  h.controller.start(); await tick();
+  assert.equal(h.item.text, '🟡 85/100 · 85%');
+  h.change({ accountSource: 'cli' });
+  assert.doesNotMatch(h.item.text, /85/);
+  await tick();
+  assert.equal(h.item.text, '🟢 25/100 · 25%');
+  h.change({ accountSource: undefined }); await tick();
+  assert.equal(h.item.text, '🟡 85/100 · 85%');
+  assert.deepEqual(recorded, [85, 25, 85]);
+  assert.equal(h.executions.length, 2);
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.timers.size, 0);
+});
+
+test('switching sources drops the previous value even if the new source fails', async t => {
+  const h = harness(t, async () => { throw new UsageError('timeout'); }, { ide: ideUsage });
+  h.controller.start(); await tick();
+  h.change({ accountSource: 'cli' }); await tick();
+  assert.equal(h.controller.getStatus().errorCode, 'timeout');
+  assert.doesNotMatch(h.item.text + h.item.tooltip, /85|stale/);
+});
+
+test('late IDE response cannot overwrite selected CLI or trigger another CLI request', async t => {
+  const old = deferred();
+  const recorded = [];
+  const h = harness(t, undefined, { ide: () => old.promise, onUsage: value => recorded.push(value.used) });
+  h.controller.start(); await tick();
+  assert.equal(h.calls.length, 0);
+  h.change({ accountSource: 'cli' }); await tick();
+  old.resolve(ideUsage()); await tick();
+  assert.equal(h.calls.length, 1);
+  assert.deepEqual(recorded, [25]);
+  assert.match(h.item.tooltip, /CLI/);
+  assert.deepEqual(h.warnings, []);
+});
+
+test('late CLI rejection after switching to IDE does not cause a second lookup or a login prompt', async t => {
+  const old = deferred();
+  const h = harness(t, () => old.promise, { accountSource: 'cli', ide: ideUsage });
+  h.controller.start(); await tick();
+  h.change({ accountSource: 'ide' }); await tick();
+  assert.equal(h.calls[0][1].aborted, true);
+  old.reject(new UsageError('auth')); await tick();
+  assert.equal(h.executions.length, 1);
+  assert.match(h.item.tooltip, /IDE/);
+  assert.deepEqual(h.warnings, []);
+});
+
+test('the user setting has two localized choices and defaults to the IDE', () => {
+  const source = require('../package.json').contributes.configuration.properties['kiro-usage.accountSource'];
+  assert.equal(source.default, 'ide');
+  assert.equal(source.scope, 'application');
+  assert.deepEqual(source.enum, ['ide', 'cli']);
+  for (const labels of [require('../package.nls.json'), require('../package.nls.zh-cn.json')]) {
+    for (const value of [source.description, ...source.enumItemLabels, ...source.enumDescriptions]) {
+      if (value.startsWith('%')) assert.ok(labels[value.slice(1, -1)]);
+    }
+  }
 });

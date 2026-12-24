@@ -35,6 +35,7 @@ function createController(vscode, dependencies = {}) {
     // Executable selection is user/machine-controlled, never supplied by a workspace.
     const cli = config.inspect('cliPath');
     return normalizeSettings({
+      accountSource: config.get('accountSource', 'ide'),
       cliPath: cli?.globalValue ?? cli?.defaultValue,
       refreshIntervalSeconds: config.get('refreshIntervalSeconds', 60),
       timeoutSeconds: config.get('timeoutSeconds', 30),
@@ -87,12 +88,19 @@ function createController(vscode, dependencies = {}) {
   }
 
   async function loadUsage(config, signal, requestLog) {
+    const ideFirst = config.accountSource === 'ide';
+    if (ideFirst) {
+      const usage = await fetchIdeUsage(vscode, signal, requestLog);
+      if (usage) return usage;
+    }
+    signal.throwIfAborted();
     try {
       // Avoid initiating a device login on every poll. Once authenticated,
       // keep the usual single CLI call until the session expires.
       if (checkSession && !process.env.KIRO_API_KEY) {
         requestLog('usage.cli.checkLogin', { executable: config.cliPath, args: ['whoami'] });
         await probe(config, signal);
+        signal.throwIfAborted();
       }
       const usage = await fetch(config, signal, undefined, requestLog);
       if (!signal.aborted) checkSession = false;
@@ -102,6 +110,7 @@ function createController(vscode, dependencies = {}) {
       if (signal.aborted || failure.code !== 'auth') throw failure;
       checkSession = true;
       requestLog('usage.cli.signedOut');
+      if (ideFirst) throw failure;
       const usage = await fetchIdeUsage(vscode, signal, requestLog);
       if (!usage) throw failure;
       return usage;
@@ -189,7 +198,7 @@ function createController(vscode, dependencies = {}) {
     const previous = settings;
     settings = readSettings();
     log('controller.restart.settings', settings);
-    if (previous && previous.cliPath !== settings.cliPath) {
+    if (previous && (previous.accountSource !== settings.accountSource || previous.cliPath !== settings.cliPath)) {
       lastSuccess = undefined;
       lastLoggedCode = undefined;
       checkSession = true;

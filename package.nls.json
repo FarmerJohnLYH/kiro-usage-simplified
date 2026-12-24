@@ -1,0 +1,6 @@
+{
+  "accountSource.description": "Choose which Kiro account to check first for credit usage.",
+  "accountSource.ide": "Current IDE",
+  "accountSource.ideHelp": "Use Kiro CLI if Kiro IDE or Kiro for VS Code cannot provide usage.",
+  "accountSource.cliHelp": "Use the current IDE account if Kiro CLI is signed out."
+}

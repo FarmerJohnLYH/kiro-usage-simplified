@@ -33,6 +33,6 @@ runTests({
   version: process.env.VSCODE_TEST_VERSION || 'stable',
   extensionDevelopmentPath: root,
   extensionTestsPath: path.join(__dirname, 'suite.js'),
-  extensionTestsEnv: { KIRO_USAGE_TEST_FIXTURE: fixture, KIRO_USAGE_TEST_CLI: executable },
+  extensionTestsEnv: { KIRO_USAGE_TEST_FIXTURE: fixture, KIRO_USAGE_TEST_CLI: executable, KIRO_API_KEY: '' },
   launchArgs: ['--user-data-dir=' + profile, '--extensions-dir=' + path.join(base, 'extensions'), '--disable-extensions', '--skip-welcome', '--skip-release-notes', '--disable-workspace-trust', '--disable-updates'],
 }).catch(error => { console.error(error); process.exitCode = 1; });

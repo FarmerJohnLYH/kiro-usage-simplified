@@ -1,8 +1,8 @@
 {
   "name": "kiro-usage-simplified",
   "displayName": "Kiro Usage (Simplified)",
-  "description": "Kiro credit usage in your status bar, with safe retries and clear CLI setup guidance.",
-  "version": "1.3.2",
+  "description": "See Kiro credit usage for your current IDE or Kiro CLI account in the status bar and daily calendar.",
+  "version": "1.4.0",
   "publisher": "YuanhaoLiu",
   "license": "MIT",
   "repository": {
@@ -81,6 +81,16 @@
     "configuration": {
       "title": "Kiro Usage",
       "properties": {
+        "kiro-usage.accountSource": {
+          "type": "string",
+          "enum": ["ide", "cli"],
+          "enumItemLabels": ["%accountSource.ide%", "Kiro CLI"],
+          "enumDescriptions": ["%accountSource.ideHelp%", "%accountSource.cliHelp%"],
+          "default": "ide",
+          "scope": "application",
+          "order": 1,
+          "description": "%accountSource.description%"
+        },
         "kiro-usage.refreshIntervalSeconds": {
           "type": "integer",
           "default": 60,

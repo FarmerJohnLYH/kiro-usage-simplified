@@ -81,6 +81,7 @@ function normalizeSettings(values = {}) {
   const interval = values.refreshIntervalSeconds;
   const timeout = values.timeoutSeconds;
   return {
+    accountSource: values.accountSource === 'cli' ? 'cli' : 'ide',
     cliPath: typeof values.cliPath === 'string' && values.cliPath.trim() ? values.cliPath.trim() : 'kiro-cli',
     refreshIntervalSeconds: Number.isFinite(interval) && interval >= 0 ? (interval === 0 ? 0 : Math.min(86400, Math.max(5, Math.floor(interval)))) : 60,
     timeoutSeconds: Number.isFinite(timeout) ? Math.min(120, Math.max(5, Math.floor(timeout))) : 30,

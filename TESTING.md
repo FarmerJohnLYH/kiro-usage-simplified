@@ -1,5 +1,13 @@
 # Test record / 测试记录
 
+## 1.4.0 · 2026-12-24
+
+- Linux x64 and Node 24.24.0. The release checks and all 186 tests passed with no skips. Unit cases verify IDE success without even a CLI login probe, fallback and recovery, settings reset with polling disabled, and late responses after a source switch.
+- VS Code 1.151.1 ran the extension-host tests with two distinct fixture accounts. The native setting switched the displayed value immediately between 31.5/100 from the IDE command and 25/100 from the CLI subprocess. Removing the setting restored IDE priority. An absent CLI did not prevent IDE usage.
+- Installed the VSIX in VS Code 1.151.1 and Kiro IDE 1.7.76. Checked the packaged language files and runtime code. The installed VS Code extension exposed the IDE default and localized descriptions, and opened the light and dark calendars.
+- Kiro IDE used its real signed-out built-in usage command and a simulated CLI. Logs confirmed IDE-first lookup, direct CLI lookup after the setting changed, restored IDE preference after reset, and one IDE fallback when the CLI was signed out. The previous value was cleared and the login hint appeared when both failed.
+- These disposable editor copies ran under Xvfb with the single-instance listener disabled because the test container disallows Unix sockets. Successful account responses were simulated. Live AWS balances, Remote SSH, Windows and macOS were not exercised in this run.
+
 ## 1.3.2 · 2026-12-23
 
 - Linux x64, Node 24.24.0. Release checks and all 178 tests passed, with no skips. Device prompts were split over stdout or stderr, including ANSI sequences and spinner-only output. The CLI was stopped before the configured timeout. Login material was absent from diagnostic captures.

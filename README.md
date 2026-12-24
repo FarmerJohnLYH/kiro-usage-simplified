@@ -10,38 +10,41 @@
 
 在 VS Code 和 Kiro IDE 的状态栏查看 Kiro 额度用量。
 
-1. 安装 [Kiro CLI](https://kiro.dev/docs/getting-started/installation/)，确保当前环境能运行 `kiro-cli`。扩展优先读取 CLI 账号的用量。
-2. 安装本扩展，右侧状态栏会自动显示用量；点击即可刷新，也可运行 **Kiro Usage: Refresh**。
-3. 若显示 **CLI not found**，在 **Kiro Usage: Open Settings** 中设置 CLI 绝对路径；Windows 使用 `.exe`。修改 PATH 后需重启 VS Code。
+1. 登录 Kiro IDE，或在 VS Code 中登录 [Kiro for VS Code](https://kiro.dev/docs/extensions/vscode/setup/)。扩展默认显示当前 IDE 的 Kiro 账号用量，读取成功时无需安装或启动 CLI。
+2. 在用户设置中搜索 `kiro-usage.accountSource`，通过 **Kiro Usage → Account Source** 切换优先账号。选择后立即刷新，重置该项可恢复 IDE 优先。
+3. 悬停在状态栏用量上可确认实际来源（IDE / CLI）。单击刷新，双击打开日历。
 
-🟢 <60% · 🟡 60–90% · 🔴 >90%。`(stale)` 表示刷新失败，当前显示旧数据；悬停可查看原因。
+| 优先来源 | 取值 | 回退行为 |
+| --- | --- | --- |
+| 当前 IDE（默认） | `ide` | IDE 无法提供有效用量时，尝试 Kiro CLI。IDE 查询最多等待 5 秒。 |
+| Kiro CLI | `cli` | 优先使用 CLI。仅在 CLI 未登录或会话失效时尝试当前 IDE。 |
 
-### CLI 未登录时
+每次刷新都先查询首选来源。设置只影响用量显示，不会切换 Kiro 登录账号或复制凭据。IDE 查询使用 Kiro 的内部命令。仅配置 AWS Toolkit 或 AWS 环境变量无法提供此命令。
 
-扩展会尝试通过 Kiro IDE 或 VS Code 中的 [Kiro for VS Code](https://kiro.dev/docs/extensions/vscode/setup/) 查询当前 Kiro 账号的套餐用量。悬停可查看来源（CLI / IDE）。查询最多等待 5 秒。此功能依赖 Kiro 的内部命令，已核对两款产品的 1.7.76 版本。仅配置 AWS Toolkit 或 AWS 环境变量无法提供此命令。
+如需使用 [Kiro CLI](https://kiro.dev/docs/getting-started/installation/)，请在扩展运行的环境中安装并运行 `kiro-cli login`。使用 SSH、WSL 或容器时，请在对应的远程终端操作。若显示 **CLI not found**，可在 **Kiro Usage → CLI Path** 中指定可执行文件的绝对路径。Windows 使用 `.exe`。
 
-如果 IDE 也无法返回有效用量，点击「打开终端」，运行 `kiro-cli login`，完成后点击用量刷新。连续自动刷新失败只提醒一次。登录恢复后，扩展会自动优先使用 CLI。CLI 路径错误、普通网络超时或用量格式错误仍显示各自的原因。
-
-需要桌面版 VS Code 1.85+ 或兼容的 Kiro IDE。使用 WSL、SSH 或容器时，请在对应的远程环境中安装 CLI 并执行登录命令。扩展不会在本机与远程之间复制登录凭据。
+🟢 <60% · 🟡 60–90% · 🔴 >90%。`(stale)` 表示当前显示旧数据，悬停可查看原因。需要桌面版 VS Code 1.85+ 或兼容的 Kiro IDE。
 
 ## English
 
 View Kiro credit usage in the status bar of VS Code or Kiro IDE.
 
-1. Install and sign in to [Kiro CLI](https://kiro.dev/docs/getting-started/installation/). Make sure `kiro-cli` runs in the extension host's environment.
-2. Install this extension. Usage appears on the right; click to refresh, or run **Kiro Usage: Refresh**.
-3. If **CLI not found** appears, open **Kiro Usage: Open Settings** and set the absolute CLI path. Use an `.exe` on Windows. Restart VS Code after changing PATH.
+Sign in to Kiro IDE or [Kiro for VS Code](https://kiro.dev/docs/extensions/vscode/setup/). The default **Current IDE** option reads Kiro usage without starting the CLI when the IDE returns valid data.
 
-🟢 <60% · 🟡 60–90% · 🔴 >90%. `(stale)` means a refresh failed and the previous value is shown; hover for details.
+Search user settings for `kiro-usage.accountSource`. Changing **Kiro Usage → Account Source** refreshes immediately. Hover over the status bar to check the actual source, click to refresh or double-click for the calendar.
 
-If the CLI is signed out, the extension checks the current Kiro account in Kiro IDE or Kiro for VS Code. Hover for the source. This uses an internal Kiro command seen in 1.7.76 and waits up to five seconds. If usage is unavailable, choose **Open Terminal**, run `kiro-cli login` and refresh. Repeated background failures show one warning. Signing in restores CLI priority.
+- **Current IDE** (`ide`, default) checks the IDE for up to five seconds, then tries Kiro CLI if needed.
+- **Kiro CLI** (`cli`) tries the IDE only if CLI authentication fails.
 
-Requires desktop VS Code 1.85+ or a compatible Kiro IDE. For WSL, SSH or containers, install and authenticate the CLI in that remote environment. The extension does not copy credentials between hosts.
+Each refresh starts with your preference. The setting does not change the account signed in to either product. IDE usage relies on an internal Kiro command. To use [Kiro CLI](https://kiro.dev/docs/getting-started/installation/), install it and run `kiro-cli login` on the extension host, including in remote sessions. Set an absolute executable path in **Kiro Usage → CLI Path** if needed.
+
+🟢 <60% · 🟡 60–90% · 🔴 >90%. Hover over `(stale)` to see why the previous value is shown. Requires desktop VS Code 1.85+ or a compatible Kiro IDE.
 
 ## 设置 / Settings
 
 | Setting | Default | 说明 / Description |
 | --- | --- | --- |
+| `kiro-usage.accountSource` | `ide` | 优先显示的账号来源 / Preferred account source (`ide` or `cli`) |
 | `kiro-usage.cliPath` | `kiro-cli` | CLI 路径，不含额外引号或参数 / Executable path, without surrounding quotes or arguments |
 | `kiro-usage.refreshIntervalSeconds` | `60` | 刷新间隔（秒），`0` 仅手动 / Refresh delay in seconds; `0` for manual only |
 | `kiro-usage.timeoutSeconds` | `30` | 请求超时（5–120 秒） / Request timeout (5–120 seconds) |
@@ -70,7 +73,7 @@ Requires desktop VS Code 1.85+ or a compatible Kiro IDE. For WSL, SSH or contain
 
 ### 运行日志
 
-在“视图 → 输出”中选择 **kiro usage**。扩展会记录命令、请求编号、耗时和处理阶段。首次检查登录状态及等待登录恢复时会运行 `kiro-cli whoami`，不记录其返回的账号资料。CLI 用量查询仍通过 `execFile` 执行，捕获上限为 1 MiB。检测到设备授权提示时会立即停止该次查询，避免等待授权超时。
+在“视图 → 输出”中选择 **kiro usage**。扩展会记录命令、请求编号、耗时和处理阶段。首次需要 CLI 以及等待 CLI 恢复登录时会运行 `kiro-cli whoami`，不记录其返回的账号资料。CLI 用量查询仍通过 `execFile` 执行，捕获上限为 1 MiB。检测到设备授权提示时会立即停止该次查询，避免等待授权超时。
 
 普通 CLI 用量响应在进程结束后写入日志。登录提示、设备码、取消请求的输出及 IDE 原始返回值不会写入日志。分享日志前仍请检查其中的本地路径和用量信息。
 
