@@ -103,7 +103,7 @@ test('refresh preserves usage, severity, tooltip and accessibility until complet
 });
 test('retry preserves the error display until a new result arrives', async t => {
   const d = deferred(); let count = 0;
-  const h = harness(t, () => ++count === 1 ? Promise.reject(new UsageError('missing')) : d.promise);
+  const h = harness(t, () => ++count === 1 ? Promise.reject(new UsageError('missing')) : d.promise, { accountSource: 'cli' });
   h.controller.start(); await tick();
   const before = { text: h.item.text, tooltip: h.item.tooltip, backgroundColor: h.item.backgroundColor };
   const request = h.controller.refresh(); await tick();
@@ -174,7 +174,7 @@ test('manual failure clears the spinner; retry replaces only the warning icon', 
 
 test('manual retry without a local CLI keeps the error text and restores warning', async t => {
   const d = deferred(); let count = 0;
-  const h = harness(t, () => ++count === 1 ? Promise.reject(new UsageError('missing')) : d.promise);
+  const h = harness(t, () => ++count === 1 ? Promise.reject(new UsageError('missing')) : d.promise, { accountSource: 'cli' });
   h.controller.start(); await tick();
   const before = { ...h.item };
   const retry = h.commands.get('kiro-usage.refresh')();
@@ -204,7 +204,7 @@ for (const changePath of [false, true]) {
 }
 test('missing CLI is silent in background, retries and recovers', async t => {
   let missing = true;
-  const h = harness(t, async () => { if (missing) throw new UsageError('missing'); return usage; });
+  const h = harness(t, async () => { if (missing) throw new UsageError('missing'); return usage; }, { accountSource: 'cli' });
   h.controller.start(); await tick();
   assert.match(h.item.text, /CLI not found/); assert.equal(h.warnings.length, 0);
   assert.match(h.item.tooltip, /Install Kiro CLI/); assert.equal(h.logs.filter(line => line.includes('controller.refresh.error')).length, 1);
@@ -271,7 +271,7 @@ test('late rejection after configuration change cannot replace current state', a
 });
 test('path switch drops usage from the previous CLI/account', async t => {
   let failed = false;
-  const h = harness(t, async () => { if (failed) throw new UsageError('missing'); return usage; });
+  const h = harness(t, async () => { if (failed) throw new UsageError('missing'); return usage; }, { accountSource: 'cli' });
   h.controller.start(); await tick(); failed = true; h.change({ cliPath: '/missing/kiro-cli' }); await tick();
   assert.match(h.item.text, /CLI not found/); assert.doesNotMatch(h.item.text, /25\/100/);
 });
@@ -304,7 +304,7 @@ test('dispose during failed manual refresh suppresses notification', async t => 
   await tick(); h.controller.dispose(); d.reject(new UsageError('missing')); await command;
   assert.equal(h.warnings.length, 0);
 });
-test('repeated clicks coalesce both CLI requests and failure notifications', async t => {
+test('repeated clicks coalesce into a single unavailable result', async t => {
   const d = deferred(); const h = harness(t, () => d.promise);
   h.controller.start();
   const command = h.commands.get('kiro-usage.refresh');
@@ -312,7 +312,7 @@ test('repeated clicks coalesce both CLI requests and failure notifications', asy
   assert.equal(first, second);
   await tick(); d.reject(new UsageError('auth'));
   await Promise.all([first, second]);
-  assert.equal(h.calls.length, 1); assert.equal(h.warnings.length, 1);
+  assert.equal(h.calls.length, 1); assert.equal(h.warnings.length, 0);
 });
 
 test('double status click opens calendar without changing status or refreshing',async t=>{
@@ -357,7 +357,7 @@ test('signed-out CLI uses IDE silently, records usage, and reverts to the CLI wh
   assert.equal(h.executions.length, 1);
 });
 
-test('expired CLI and unavailable IDE prompt once until recovered, including an actionable terminal', async t => {
+test('ten unavailable results prompt once per outage, even with manual retries', async t => {
   let available = false;
   const h = harness(t, signedOut, {
     language: 'zh-cn', action: '打开终端',
@@ -365,6 +365,13 @@ test('expired CLI and unavailable IDE prompt once until recovered, including an 
   });
   h.controller.start(); await tick();
   assert.equal(h.controller.getStatus().errorCode, 'auth');
+  for (let i = 1; i <= 9; i++) {
+    assert.equal(h.item.text, '⚪ Kiro');
+    assert.equal(h.item.backgroundColor, undefined);
+    assert.equal(h.warnings.length, 0);
+    if (i < 9) { h.fire(); await tick(); }
+  }
+  await h.commands.get('kiro-usage.refresh')();
   assert.match(h.item.tooltip, /kiro-cli login/);
   assert.equal(h.warnings.length, 1);
   assert.match(h.warnings[0][0], /kiro-cli login/);
@@ -378,6 +385,10 @@ test('expired CLI and unavailable IDE prompt once until recovered, including an 
   available = false;
   h.fire(); await tick();
   assert.match(h.item.text, /stale/);
+  for (let i = 2; i <= 10; i++) {
+    assert.equal(h.warnings.length, 1);
+    h.fire(); await tick();
+  }
   assert.equal(h.warnings.length, 2);
 });
 
@@ -507,4 +518,18 @@ test('the user setting has two localized choices and defaults to the IDE', () =>
       if (value.startsWith('%')) assert.ok(labels[value.slice(1, -1)]);
     }
   }
+});
+
+test('IDE startup without CLI stays neutral and account changes reset retries', async t => {
+  const h = harness(t, async () => { throw new UsageError('missing'); });
+  h.controller.start(); await tick();
+  for (let i = 1; i < 9; i++) await h.commands.get('kiro-usage.refresh')();
+  assert.equal(h.item.text, '⚪ Kiro');
+  assert.equal(h.warnings.length, 0);
+  h.change({ cliPath: '/new/kiro-cli' }); await tick();
+  assert.equal(h.warnings.length, 0);
+  h.values.ide = ideUsage;
+  h.fire(); await tick();
+  assert.match(h.item.text, /85/);
+  assert.equal(h.warnings.length, 0);
 });

@@ -2,6 +2,7 @@ const { createLogger } = require('./logger');
 const { fetchUsage, checkLogin, classifyError, normalizeSettings, formatUsage, severity } = require('./usage');
 const { fetchIdeUsage } = require('./ide');
 
+const LOGIN_FAILURE_LIMIT = 10;
 const INSTALL_URL = 'https://kiro.dev/docs/getting-started/installation/';
 
 function createController(vscode, dependencies = {}) {
@@ -26,6 +27,7 @@ function createController(vscode, dependencies = {}) {
   let lastError;
   let lastLoggedCode;
   let loginWarning;
+  let unavailableCount = 0;
   let checkSession = true;
   let settings;
   let clickTimer;
@@ -120,8 +122,8 @@ function createController(vscode, dependencies = {}) {
   async function promptLogin() {
     const zh = vscode.env.language?.startsWith('zh');
     const message = zh
-      ? 'Kiro Usage 无法从 IDE 获取用量。请在当前环境的终端运行 kiro-cli login，登录后点击刷新。'
-      : 'Kiro Usage could not read IDE usage. Run kiro-cli login in the current environment’s terminal, then click to refresh.';
+      ? `Kiro Usage 连续 ${LOGIN_FAILURE_LIMIT} 次无法获取用量。请检查 IDE 登录状态，或在终端运行 kiro-cli login，然后点击刷新。`
+      : `Kiro Usage could not retrieve usage after ${LOGIN_FAILURE_LIMIT} attempts. Check your IDE sign-in or run kiro-cli login in the terminal, then refresh.`;
     const open = zh ? '打开终端' : 'Open Terminal';
     const action = await vscode.window.showWarningMessage(message, open);
     if (!disposed && lastError?.code === 'auth' && action === open) {
@@ -151,6 +153,7 @@ function createController(vscode, dependencies = {}) {
     if (manual) showManualProgress(request);
     request.promise = Promise.resolve().then(() => loadUsage(requestSettings, request.abort.signal, requestLog)).then(async usage => {
       if (disposed || pending !== request) return;
+      unavailableCount = 0;
       lastSuccess = { usage, at: now() };
       lastError = undefined;
       if (lastLoggedCode) log('controller.refresh.recovered');
@@ -163,7 +166,16 @@ function createController(vscode, dependencies = {}) {
       if (disposed || pending !== request) return;
       lastError = classifyError(error);
       requestLog('controller.refresh.error', lastError);
-      const warn = lastError.code === 'auth' && (request.manual || lastLoggedCode !== 'auth');
+      // IDE session restoration can outlast extension activation. Count only
+      // completed requests, including both the IDE lookup and CLI fallback.
+      const unavailable = lastError.code === 'auth' ||
+        (requestSettings.accountSource === 'ide' && lastError.code === 'missing');
+      unavailableCount = unavailable ? unavailableCount + 1 : 0;
+      if (unavailable && !lastSuccess && unavailableCount < LOGIN_FAILURE_LIMIT) {
+        show('⚪ Kiro', 'Kiro credit usage\nClick to refresh');
+        return;
+      }
+      const warn = unavailableCount === LOGIN_FAILURE_LIMIT;
       renderError(lastError);
       if (warn && !loginWarning) {
         loginWarning = promptLogin().catch(() => log('controller.loginPrompt.failed'))
@@ -181,7 +193,7 @@ function createController(vscode, dependencies = {}) {
 
   async function runManualRefresh() {
     await refresh(true);
-    if (disposed || !lastError || lastError.code === 'auth') return;
+    if (disposed || !lastError || unavailableCount) return;
     const action = await vscode.window.showWarningMessage(`Kiro Usage: ${lastError.label}. ${lastError.message}`, 'Open Settings', 'Installation Guide');
     if (disposed) return;
     if (action === 'Open Settings') await vscode.commands.executeCommand('workbench.action.openSettings', 'kiro-usage');
@@ -199,6 +211,7 @@ function createController(vscode, dependencies = {}) {
     settings = readSettings();
     log('controller.restart.settings', settings);
     if (previous && (previous.accountSource !== settings.accountSource || previous.cliPath !== settings.cliPath)) {
+      unavailableCount = 0;
       lastSuccess = undefined;
       lastLoggedCode = undefined;
       checkSession = true;

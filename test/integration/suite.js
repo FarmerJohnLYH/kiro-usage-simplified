@@ -87,8 +87,7 @@ async function run() {
   const api = await extension.activate();
   const status = () => api.getStatus();
   await waitFor(() => status().errorCode === 'missing' && !status().refreshing, 'CLI absent');
-  assert.match(status().text, /CLI not found/);
-  assert.match(status().tooltip, /Install Kiro CLI/);
+  assert.equal(status().text, '⚪ Kiro');
   console.log('PASS: actual extension host activates without a CLI');
   const commands = await vscode.commands.getCommands(true);
   assert.ok(commands.includes('kiro-usage.refresh'));

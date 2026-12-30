@@ -29,7 +29,7 @@ async function run() {
     console.log('PASS: installed VSIX fetched live Kiro usage; no raw response or account details recorded');
   } else {
     assert.equal(status.errorCode, 'missing');
-    assert.match(status.text, /CLI not found/);
+    assert.equal(status.text, '⚪ Kiro');
     console.log('PASS: installed VSIX activates and handles absent CLI');
   }
   for (const [theme, kind] of [['Default Light Modern', vscode.ColorThemeKind.Light], ['Default Dark Modern', vscode.ColorThemeKind.Dark]]) {

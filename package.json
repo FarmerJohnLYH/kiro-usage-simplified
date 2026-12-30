@@ -2,7 +2,7 @@
   "name": "kiro-usage-simplified",
   "displayName": "Kiro Usage (Simplified)",
   "description": "See Kiro credit usage for your current IDE or Kiro CLI account in the status bar and daily calendar.",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "publisher": "YuanhaoLiu",
   "license": "MIT",
   "repository": {
